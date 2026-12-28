@@ -408,7 +408,7 @@ def _write_probe_record(conv_id: str, event: str, payload: Dict[str, Any]) -> Di
         "payload_keys": sorted(payload.keys()),
         "tool_name": tool_name,
     }
-    with open(probe_file, "a", encoding="utf-8") as fh:
+    with open(probe_file, "a", encoding="utf-8", newline="\n") as fh:
         fh.write(json.dumps(record, ensure_ascii=True) + "\n")
     return {}
 
@@ -468,7 +468,7 @@ def _log_shadow_decision(conv_id: str, subcommand: str, event: str, res: Dict[st
         "decision": decision_val,
         "reason": res.get("reason") or res.get("ephemeralMessage") or "",
     }
-    with open(shadow_file, "a", encoding="utf-8") as fh:
+    with open(shadow_file, "a", encoding="utf-8", newline="\n") as fh:
         fh.write(json.dumps(record, ensure_ascii=True) + "\n")
 
 

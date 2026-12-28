@@ -133,9 +133,10 @@ def _cp_scan_dirs(root: Path, cfg: JsonMap) -> tuple[str, ...]:
         if ov := dict.fromkeys(v for x in rd if (v := _valid_rel_dir(root, x, True))):
             return tuple(ov)
     found = [d for d in "scripts src mcp_app cabina_core tests".split() if _valid_rel_dir(root, d)]
-    if "scripts" not in found:
-        blds = (p.name for p in sorted(root.glob("build_*.py")))
-        found.extend(n for n in blds if _valid_rel_dir(root, n, True))
+    extra = ("cabina*.py", ".githooks/*.py", ".agents/workflows/*.py")
+    pats = extra if "scripts" in found else ("build_*.py", *extra)
+    rels = (x.relative_to(root).as_posix() for p in pats for x in sorted(root.glob(p)))
+    found.extend(n for r in rels if (n := _valid_rel_dir(root, r, True)))
     return tuple(found) if found else ("scripts", "tests")
 
 
@@ -397,23 +398,21 @@ class _Ratchet:
         rs: list[JsonDict] = []
         for m, rid in (i.split(":") for i in f"{p1} {p2}".split()):
             if cc.get(rid) and (cv := self._si(rep.get(m))) > (bv := self._si(base.get(m))):
-                kw = {"metric": m, "baseline": bv, "current": cv}
-                rs.append(rg(r, "metric_regression", rid, f"{m} {bv}->{cv}.", **kw))
+                msg = f"{m} {bv}->{cv}."
+                rs.append(rg(r, "metric_regression", rid, msg, metric=m, baseline=bv, current=cv))
         for rid, cn in sorted(cc.items()):
             if cn > (bn := bc.get(rid, 0)):
-                kw = {"baseline": bn, "current": cn}
-                rs.append(rg(r, "violation_count_regression", rid, f"{rid} {bn}->{cn}.", **kw))
+                msg = f"{rid} {bn}->{cn}."
+                rs.append(rg(r, "violation_count_regression", rid, msg, baseline=bn, current=cn))
         rs.extend(self.syms(r, vs, bvs))
         return rs, not rs
 
 
 def evaluate_baseline_ratchet(reports: Any, baseline: Any, *, policy: Any = None) -> JsonDict:
     reps = [reports] if isinstance(reports, Mapping) else list(reports)
-    b = baseline
-    bf = rf if isinstance(b, Mapping) and isinstance(rf := b.get("files"), Mapping) else {}
-    fold, strip = os.name == "nt", STAGING_PREFIX_RE.sub
-    bmap: JsonDict = {}
-    for key, val in bf.items():
+    bf = baseline.get("files") if isinstance(baseline, Mapping) else None
+    fold, strip, bmap = os.name == "nt", STAGING_PREFIX_RE.sub, {}
+    for key, val in (bf if isinstance(bf, Mapping) else {}).items():
         bmap[(nk := strip("", normalize_rel_path(key))).lower() if fold else nk] = val
     regs, gf, ratchet = [], [], _Ratchet().file
     for rep in reps:
@@ -437,8 +436,7 @@ def _emit(payload: JsonMap, out_path: str | None, show: bool, rc: int = 0) -> in
 
 
 def _run_single(args: argparse.Namespace, rt: Path, pol: JsonMap, prof: str) -> int:
-    t = Path(args.single_file)
-    if not t.is_file():
+    if not (t := Path(args.single_file)).is_file():
         return _emit({"ok": False, "error": f"File not found: {t}"}, args.output, True, 1)
     res = t.resolve()
     rel = res.relative_to(rt).as_posix() if res.is_relative_to(rt) else normalize_rel_path(t)
@@ -448,8 +446,9 @@ def _run_single(args: argparse.Namespace, rt: Path, pol: JsonMap, prof: str) -> 
     if not args.baseline:
         return _emit(rep, args.output, True, int(not rep["ok"]))
     rat = evaluate_baseline_ratchet(rep, _read_json(Path(args.baseline), rt) or {}, policy=pol)
-    out: JsonDict = {"report": rep, "ratchet": rat, "ok": rat["ok"]}
-    return _emit(out, args.output, True, int(not out["ok"]))
+    return _emit(
+        {"report": rep, "ratchet": rat, "ok": rat["ok"]}, args.output, True, int(not rat["ok"])
+    )
 
 
 def main(argv: Sequence[str] | None = None) -> int:

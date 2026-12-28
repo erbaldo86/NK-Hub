@@ -124,7 +124,7 @@ def append_telemetry_record_impl(engine: Any, record: RSIIterationRecord) -> RSI
         rec_dict["prev_hash"] = prev_hash
         rec_dict["record_hash"] = engine._compute_record_hash(rec_dict)
         signed_record = RSIIterationRecord.model_validate(rec_dict)
-        with open(engine.telemetry_path, "a", encoding="utf-8") as f:
+        with open(engine.telemetry_path, "a", encoding="utf-8", newline="\n") as f:
             f.write(signed_record.model_dump_json(exclude_none=True) + "\n")
             f.flush()
             os.fsync(f.fileno())

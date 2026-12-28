@@ -219,6 +219,11 @@ def test_shape_prefix_match_is_case_insensitive() -> None:
     assert gate._in_shape_scope("TESTS/bar.py") is True
     assert gate._in_shape_scope("scripts/a.py") is True
     assert gate._in_shape_scope("tests/b.py") is True
+    assert gate._in_shape_scope(".githooks/pre_commit_gate.py") is True
+    assert gate._in_shape_scope(".agents/workflows/nk_wave_dispatch.py") is True
+    assert gate._in_shape_scope("cabina.py") is True
+    assert gate._in_shape_scope("cabina_sub/x.py") is False
+    assert gate._in_shape_scope("other.py") is False
     assert gate._in_shape_scope("docs/a.py") is False
     assert gate._in_shape_scope("myscripts/a.py") is False
 
@@ -409,3 +414,23 @@ def test_repo_staged_symlink_mode_120000_rejected(tmp_path: Path) -> None:
     proc = _run_gate_cli(repo)
     assert proc.returncode == 1
     assert "120000" in proc.stderr
+
+
+@pytest.mark.integration
+def test_repo_staged_crlf_blob_blocked_and_ps1_allowed(tmp_path: Path) -> None:
+    repo = _init_gate_repo(tmp_path)
+    note = repo / "notes.md"
+    note.write_bytes(b"line1\r\nline2\r\n")
+    _run_git(repo, "add", "notes.md")
+    note.write_bytes(b"line1\nline2\n")
+    proc = _run_gate_cli(repo)
+    assert proc.returncode == 1
+    assert "CRLF" in proc.stderr
+    assert "notes.md" in proc.stderr
+
+    _run_git(repo, "reset", "HEAD", "--", "notes.md")
+    ps1 = repo / "helper.ps1"
+    ps1.write_bytes(b"Write-Output 'ok'\r\n")
+    _run_git(repo, "add", "helper.ps1")
+    proc_ps1 = _run_gate_cli(repo)
+    assert proc_ps1.returncode == 0, proc_ps1.stderr

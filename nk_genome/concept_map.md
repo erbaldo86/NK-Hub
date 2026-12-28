@@ -17,7 +17,7 @@ Espone `6` skill, `5` nodi `[0]..[4]`, `5` workflow (`/swarm`, `/teamwork`, `/ad
 ```mermaid
 flowchart TD
     USR["Utente IDE (C:/Antigravity)"] -->|"3-Lane Gate"| ORCH["DOM-01 Orchestrator-Direct"]
-    ORCH -->|"nk-gate -S"| GATE["nk_hook_gate + NK_Cabina v3.0"]
+    ORCH -->|"nk-gate -S"| GATE["nk_hook_gate + NK_Cabina v4"]
     ORCH -->|"9 Tool -I -S"| MCP["nk_sovereign_mcp + TokenBroker"]
     ORCH -->|"Spec staging"| WSPEC["DOM-02 NK-Specifier-Agent"]
     ORCH -->|"Build .staging/lanes/"| BLD["DOM-03 NK-Builder-Agent"]
@@ -42,7 +42,7 @@ flowchart TD
 | BC-05 | DOM-05 | MEMORY_TELEMETRY_AND_DOCS | NK-Scribe-Agent | Memoria `3-Tier`, `nk_janitor.py`, ADR chain, QBM, `nk_genome/` |
 
 Le app utente vivono in `C:\Antigravity\NK Proget\Locale\<Nome>\` via `nk_session_bootstrap.py`.
-`NK Proget/Online/` e il confine `NK_Cabina v3.0` (`ADR-0040/0045/0048/0051`) restano protetti da `nk_hook_gate.py` e `win32_2pc_engine.py`.
+`NK Proget/Online/` e il confine `NK_Cabina v4` (`ADR-0040/0045/0048/0051`) restano protetti da `nk_hook_gate.py` e `win32_2pc_engine.py`.
 
 ## 3. Protocolli Operativi (`S-OMEGA v2.0`, `Dual-Track ADR`, `Grid-7`)
 

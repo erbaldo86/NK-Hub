@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+import importlib.util
 import os
 from pathlib import Path
 import shutil
@@ -17,7 +18,37 @@ _CODE_SHAPE_REL = "scripts/_internal/nk_common/code_shape.py"
 _BASELINE_REL = "nk_tracking/arch_baseline.json"
 _POLICY_REL = "nk_genome/configs/code_shape_policy.json"
 _RUFF_CONFIG_REL = "ruff.toml"
-_SHAPE_PREFIXES = ("scripts/", "tests/")
+_SHAPE_PREFIXES = ("scripts/", "tests/", ".githooks/", ".agents/workflows/")
+_CRLF_EXEMPT_SUFFIXES = frozenset(
+    {
+        ".ps1",
+        ".bat",
+        ".cmd",
+        ".png",
+        ".jpg",
+        ".jpeg",
+        ".gif",
+        ".ico",
+        ".pdf",
+        ".zip",
+        ".whl",
+        ".pyc",
+        ".exe",
+        ".dll",
+        ".sqlite",
+        ".db",
+        ".bin",
+        ".gz",
+        ".tar",
+        ".webp",
+        ".woff",
+        ".woff2",
+        ".ttf",
+        ".eot",
+        ".svgz",
+        ".pyz",
+    }
+)
 _ALLOWED_INDEX_MODES = frozenset({"100644", "100755"})
 _SUBPROCESS_TIMEOUT_S = 120
 
@@ -120,14 +151,30 @@ def _resolve_ruff_cmd(repo_root: Path) -> list[str]:
     ruff_bin = _resolve_binary("ruff", repo_root)
     if ruff_bin:
         return [ruff_bin]
+    if importlib.util.find_spec("ruff") is None:
+        raise RuntimeError("ruff executable or module not found.")
     return [sys.executable, "-P", "-m", "ruff"]
 
 
 def _in_shape_scope(rel_posix: str) -> bool:
-    return rel_posix.lower().startswith(_SHAPE_PREFIXES)
+    low = rel_posix.lower()
+    if low.startswith(_SHAPE_PREFIXES):
+        return True
+    return "/" not in low and low.startswith("cabina") and low.endswith(".py")
 
 
-def _collect_staged_py_files(repo_root: Path, git_bin: str) -> list[str]:
+def _is_crlf_checked_path(rel_posix: str) -> bool:
+    return Path(rel_posix).suffix.lower() not in _CRLF_EXEMPT_SUFFIXES
+
+
+def _check_blob_lf(rel_posix: str, blob: bytes) -> None:
+    if not _is_crlf_checked_path(rel_posix) or b"\x00" in blob[:8192]:
+        return
+    if b"\r\n" in blob:
+        raise ValueError(f"CRLF line endings rejected in staged index blob: {rel_posix}")
+
+
+def _collect_staged_files(repo_root: Path, git_bin: str) -> list[str]:
     cmd = [git_bin, "diff", "--cached", "--name-only", "--diff-filter=ACMR", "-z"]
     proc = subprocess.run(
         cmd,
@@ -144,8 +191,7 @@ def _collect_staged_py_files(repo_root: Path, git_bin: str) -> list[str]:
         if not chunk:
             continue
         raw_path = chunk.decode("utf-8", errors="strict")
-        if raw_path.lower().endswith(".py"):
-            staged.append(_validate_staged_path(raw_path, repo_root))
+        staged.append(_validate_staged_path(raw_path, repo_root))
     return list(dict.fromkeys(staged))
 
 
@@ -186,26 +232,43 @@ def _verify_staged_modes(repo_root: Path, git_bin: str, py_files: Sequence[str])
         raise RuntimeError(f"Missing staged index entry for: {', '.join(missing)}")
 
 
-def _materialize_staged_blobs(
-    repo_root: Path, git_bin: str, py_files: Sequence[str], work_dir: Path
-) -> None:
+def _read_staged_blob(repo_root: Path, git_bin: str, rel: str) -> bytes:
+    proc = subprocess.run(
+        [git_bin, "show", f":{rel}"],
+        cwd=repo_root,
+        capture_output=True,
+        check=False,
+        timeout=_SUBPROCESS_TIMEOUT_S,
+    )
+    if proc.returncode != 0:
+        err = proc.stderr.decode("utf-8", errors="replace").strip()
+        raise RuntimeError(f"git show :{rel} failed (rc={proc.returncode}): {err}")
+    return proc.stdout
+
+
+def _inspect_staged_blobs(
+    repo_root: Path, git_bin: str, staged_files: Sequence[str]
+) -> dict[str, bytes]:
+    py_blobs: dict[str, bytes] = {}
+    for rel in staged_files:
+        is_py = rel.lower().endswith(".py")
+        if not is_py and not _is_crlf_checked_path(rel):
+            continue
+        blob = _read_staged_blob(repo_root, git_bin, rel)
+        _check_blob_lf(rel, blob)
+        if is_py:
+            py_blobs[rel] = blob
+    return py_blobs
+
+
+def _materialize_staged_blobs(py_blobs: dict[str, bytes], work_dir: Path) -> None:
     work_resolved = work_dir.resolve(strict=True)
-    for rel in py_files:
-        proc = subprocess.run(
-            [git_bin, "show", f":{rel}"],
-            cwd=repo_root,
-            capture_output=True,
-            check=False,
-            timeout=_SUBPROCESS_TIMEOUT_S,
-        )
-        if proc.returncode != 0:
-            err = proc.stderr.decode("utf-8", errors="replace").strip()
-            raise RuntimeError(f"git show :{rel} failed (rc={proc.returncode}): {err}")
+    for rel, content in py_blobs.items():
         dest = work_dir / Path(*rel.split("/"))
         if not dest.resolve(strict=False).is_relative_to(work_resolved):
             raise ValueError(f"Materialized path escapes temp dir: {rel}")
         dest.parent.mkdir(parents=True, exist_ok=True)
-        dest.write_bytes(proc.stdout)
+        dest.write_bytes(content)
 
 
 def _run_step(label: str, cmd: Sequence[str], cwd: Path) -> int:
@@ -236,10 +299,10 @@ def _run_step(label: str, cmd: Sequence[str], cwd: Path) -> int:
 def _run_ruff_gates(repo_root: Path, work_dir: Path, py_files: Sequence[str]) -> int:
     try:
         ruff_cfg = _validate_repo_file(repo_root, _RUFF_CONFIG_REL)
-    except ValueError as exc:
+        ruff_cmd = _resolve_ruff_cmd(repo_root)
+    except (RuntimeError, ValueError) as exc:
         sys.stderr.write(f"[pre-commit] {exc}\n")
         return 1
-    ruff_cmd = _resolve_ruff_cmd(repo_root)
     check_cmd = [*ruff_cmd, "check", "--config", str(ruff_cfg), "--", *py_files]
     if _run_step("ruff check", check_cmd, work_dir) != 0:
         return 1
@@ -278,22 +341,26 @@ def _run_code_shape_gates(repo_root: Path, work_dir: Path, py_files: Sequence[st
 
 
 def main() -> int:
-    """Validate staged Python blobs with Ruff and NK-CodeShape-v3.1."""
+    """Validate staged index blobs (LF, Ruff, and NK-CodeShape-v3.1)."""
     repo_root = Path(__file__).resolve().parents[1]
     try:
         git_bin = _resolve_git_bin(repo_root)
-        py_files = _collect_staged_py_files(repo_root, git_bin)
-        if not py_files:
+        staged_files = _collect_staged_files(repo_root, git_bin)
+        if not staged_files:
             return 0
-        _verify_staged_modes(repo_root, git_bin, py_files)
+        _verify_staged_modes(repo_root, git_bin, staged_files)
+        py_blobs = _inspect_staged_blobs(repo_root, git_bin, staged_files)
     except (OSError, RuntimeError, subprocess.SubprocessError, UnicodeError, ValueError) as exc:
         sys.stderr.write(f"[pre-commit] {exc}\n")
         return 1
+    if not py_blobs:
+        return 0
+    py_files = list(py_blobs)
     with tempfile.TemporaryDirectory(prefix="nk_precommit_") as tmp_dir:
         work_dir = Path(tmp_dir).resolve(strict=True)
         try:
-            _materialize_staged_blobs(repo_root, git_bin, py_files, work_dir)
-        except (OSError, RuntimeError, subprocess.SubprocessError, ValueError) as exc:
+            _materialize_staged_blobs(py_blobs, work_dir)
+        except (OSError, ValueError) as exc:
             sys.stderr.write(f"[pre-commit] {exc}\n")
             return 1
         if _run_ruff_gates(repo_root, work_dir, py_files) != 0:

@@ -392,7 +392,7 @@ class TaskLedger:
                 declared_write_set=declared_write_set,
                 target_repo_root=target_repo_root,
             )
-            with open(self.ledger_path, "a", encoding="utf-8") as f:
+            with open(self.ledger_path, "a", encoding="utf-8", newline="\n") as f:
                 f.write(node.model_dump_json() + "\n")
                 f.flush()
                 os.fsync(f.fileno())
@@ -463,7 +463,7 @@ class ProgressLedger:
         )
         lock = PIDFileLock(self.lock_file)
         with lock:
-            with open(self.ledger_path, "a", encoding="utf-8") as f:
+            with open(self.ledger_path, "a", encoding="utf-8", newline="\n") as f:
                 f.write(event.model_dump_json() + "\n")
                 f.flush()
                 os.fsync(f.fileno())

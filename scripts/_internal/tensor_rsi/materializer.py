@@ -651,7 +651,7 @@ def append_tensor_ledger_entry(
         ledger_p.parent.mkdir(parents=True, exist_ok=True)
         prev_hash = next_ledger_prev_hash(ledger_p, read_last_jsonl_entry, TicketAuthError)
         entry = _build_ledger_entry(state, ticket, cell, pareto, cand, base, prev_hash)
-        with open(ledger_p, "a", encoding="utf-8") as fh:
+        with open(ledger_p, "a", encoding="utf-8", newline="\n") as fh:
             fh.write(entry.model_dump_json(exclude_none=True) + "\n")
             fh.flush()
             os.fsync(fh.fileno())

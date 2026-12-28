@@ -28,7 +28,7 @@ Caricamento progressivo `<= 950` tok su NTFS `C:\Antigravity\` (`ADR-0001..ADR-0
 ## 2. Shard Modulari (`Tier-2`)
 
 * [DOM-00](modules/DOM-00_BRIDGE_HOOKS_PLUGIN.md): Bridge, `hooks.json` RO, `4` agenti, regole.
-* [DOM-01](modules/DOM-01_GOV_ROUTING_2PC_ACS.md): `3-Lane`, `nk_night_queue.py`, `2PC`, `EX-06`, `NK_Cabina v3.0`.
+* [DOM-01](modules/DOM-01_GOV_ROUTING_2PC_ACS.md): `3-Lane`, `nk_night_queue.py`, `2PC`, `EX-06`, `NK_Cabina v4`.
 * [DOM-02](modules/DOM-02_SPEC_ARCH_GT14.md): `GT-14`, `Pentad 4+1`, `ADR` MADR-Lite, `ast_guard_validator.py`.
 * [DOM-03](modules/DOM-03_BUILD_HEAL_FORGE.md): `.staging/lanes/`, `Write-Lite`, `platform_runner.py`.
 * [DOM-04](modules/DOM-04_AUDIT_DAST_RSI_ORACLE.md): `/validate` (`nk_verify_engine.py`), `opengrep`, `rsi_loop.py`.

@@ -60,12 +60,15 @@ def _scan_text(text: str, rel_path: str, is_py: bool) -> List[str]:
 
 def test_nkhub_triad_purity_zero_hits() -> None:
     hits: List[str] = []
-    for base in ("scripts", ".agents"):
+    for base in ("scripts", ".agents", ".githooks"):
         for fp in sorted((HUB_ROOT / base).rglob("*")):
             if (
                 not fp.is_file()
                 or "__pycache__" in fp.parts
-                or fp.suffix.lower() not in (".py", ".md", ".json")
+                or (
+                    fp.suffix.lower() not in (".py", ".md", ".json")
+                    and not (base == ".githooks" and fp.suffix == "")
+                )
             ):
                 continue
             rel = fp.relative_to(HUB_ROOT).as_posix()

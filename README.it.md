@@ -92,7 +92,7 @@ Il giorno dopo, chiedendo di aggiungere l'invio email, riparti dallo stato già 
 * **Revisione indipendente (`/validate`, `TAS v7`).** Una chat separata in sola lettura esamina il diff senza leggere le giustificazioni di chi ha scritto il codice, esegue il filtro anti falsi positivi e una sandbox isolata, poi genera `SARIF 2.1.0`, metriche `M1..M7` e `fix_handoff.json` con hash SHA-256.
 * Cinque workflow (`/swarm`, `/teamwork`, `/adr`, `/rsi`, `/validate`) restano inattivi finché un task non li richiama.
 * `Night-Shift Queue` esegue lavori `Mode A/B` di notte con interruttore `STOP_QUEUE` e report mattutino, mentre `NK Janitor` pulisce file temporanei orfani, consolida le capsule di handoff e ruota i log.
-* `NK_Cabina v3.0` aggiunge isolamento opzionale dei confini su disco (`ADR-0045`), e `opengrep v2.2.0` gira offline (`SEMGREP_SEND_METRICS=off`) in un modulo dedicato (`ADR-0051`) con `12/12` regole validate.
+* `NK_Cabina v4` aggiunge isolamento opzionale dei confini su disco (`ADR-0045`), e `opengrep v2.2.0` gira offline (`SEMGREP_SEND_METRICS=off`) in un modulo dedicato (`ADR-0051`) con `12/12` regole validate.
 
 ---
 
@@ -210,7 +210,7 @@ I `4` sub-agenti foglia mantengono `enable_subagent_tools: false` ed `enable_mcp
 
 * **`Night-Shift Queue` (`nk_night_queue.py`, `ADR-0042`).** Esegue lavori `Mode A/B` su branch dedicati `night/*` con grant `TIER_B_OVERNIGHT`, sentinel `STOP_QUEUE` e report `MORNING_REPORT_*.md` non tracciati. Dettagli in [NIGHT_SHIFT_RUNBOOK.md](nk_docs_and_setup/NIGHT_SHIFT_RUNBOOK.md).
 * **`NK Janitor` (`nk_janitor.py`, `ADR-0043`).** Elimina temporanei orfani, consolida `handoff_capsule.json`, ruota `session_anchor.jsonl` e richiama `cabina_sweep.py`.
-* **`NK_Cabina v3.0` (`ADR-0045`).** Isolamento opzionale dei file con allowlist `_CABINA_DATA_EXTS`, `18` estensioni eseguibili bloccate, guardie NTFS su hardlink/junction e promemoria `L0` una volta per `epoch`.
+* **`NK_Cabina v4` (`ADR-0045`).** Isolamento opzionale dei file con allowlist `_CABINA_DATA_EXTS`, `18` estensioni eseguibili bloccate, guardie NTFS su hardlink/junction e promemoria `L0` una volta per `epoch`.
 * **`opengrep v2.2.0` (`ADR-0051`).** Separato in `opengrep_runner.py` e `npm_audit_runner.py` (`appsec_engine.py` sceso da `923` a `709` LOC), con `12/12` regole validate offline (`SEMGREP_SEND_METRICS=off`) e verdetti chiari a quattro stati (`PASS` / `UNVERIFIED` / `TOOL_MISSING` / `FAIL`).
 
 ### 4.6 Inventario degli script (`24` indicizzati) e benchmark verificati

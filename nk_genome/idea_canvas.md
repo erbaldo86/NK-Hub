@@ -37,7 +37,7 @@ Suite `Grid-7` Schema `5.0` (QBM attivo): `1.326` test (`0` failed); snapshot st
 * **R8:** `QUANDO` usa `Write-Lite Phase 1/2` o `Night-Shift`, `DEVE` invocare `nk_night_queue.py` (`TIER_C` stop).
 * **R9:** `DEVE` separare `/validate` (`nk_verify_engine.py`, `opengrep v2.2.0`) dai `3` writer.
 * **R10:** `DEVE` mantenere `0` cicli SCC cross-package su `317` moduli (`<= 750 L / 42 KB` `NK-CodeShape-v3.1`).
-* **R11:** `DEVE` isolare `Online/` e `NK_Cabina v3.0` (MCP `nk-sovereign-mcp` ritirato per `ADR-0061`).
+* **R11:** `DEVE` isolare `Online/` e `NK_Cabina v4` (MCP `nk-sovereign-mcp` ritirato per `ADR-0061`).
 * **R12:** `DEVE` validare `DECISIONS.md` (`ADR-0001..ADR-0069`) con catena `64-hex`.
 
 ## 4. Target Architetturali `SSOT`

@@ -92,7 +92,7 @@ When you come back tomorrow and ask for email delivery, the session picks up fro
 * **Independent read-only review (`/validate`, `TAS v7`).** A separate auditor session checks your diff without seeing writer rationale, filters false positives in a reproduction sandbox, and emits `SARIF 2.1.0`, metrics `M1..M7`, and a SHA-256 `fix_handoff.json`.
 * Five on-demand workflows (`/swarm`, `/teamwork`, `/adr`, `/rsi`, `/validate`) stay dormant until a task calls for them.
 * Overnight runs (`Night-Shift Queue`) execute queued `Mode A/B` jobs with a `STOP_QUEUE` kill-switch and morning reports, while `NK Janitor` drains orphaned temp files, consolidates capsules, and rotates logs.
-* `NK_Cabina v3.0` adds opt-in filesystem boundary hardening (`ADR-0045`), and `opengrep v2.2.0` runs offline (`SEMGREP_SEND_METRICS=off`) in a dedicated module (`ADR-0051`) across `12/12` validated rules.
+* `NK_Cabina v4` adds opt-in filesystem boundary hardening (`ADR-0045`), and `opengrep v2.2.0` runs offline (`SEMGREP_SEND_METRICS=off`) in a dedicated module (`ADR-0051`) across `12/12` validated rules.
 
 ---
 
@@ -210,7 +210,7 @@ All `4` native sub-agents set `enable_subagent_tools: false` and `enable_mcp_too
 
 * **`Night-Shift Queue` (`nk_night_queue.py`, `ADR-0042`).** Runs queued `Mode A/B` tasks overnight on `night/*` branches under `TIER_B_OVERNIGHT` grants, with a `STOP_QUEUE` kill-switch and untracked `MORNING_REPORT_*.md` summaries. See [NIGHT_SHIFT_RUNBOOK.md (IT)](nk_docs_and_setup/NIGHT_SHIFT_RUNBOOK.md).
 * **`NK Janitor` (`nk_janitor.py`, `ADR-0043`).** Cleans orphaned temp files, consolidates `handoff_capsule.json`, rotates `session_anchor.jsonl`, and calls `cabina_sweep.py`.
-* **`NK_Cabina v3.0` (`ADR-0045`).** Opt-in filesystem boundary hardening using `_CABINA_DATA_EXTS`, `18` blocked execution extensions, NTFS hardlink/junction guards, and a one-shot `L0` re-anchor nudge per epoch.
+* **`NK_Cabina v4` (`ADR-0045`).** Opt-in filesystem boundary hardening using `_CABINA_DATA_EXTS`, `18` blocked execution extensions, NTFS hardlink/junction guards, and a one-shot `L0` re-anchor nudge per epoch.
 * **`opengrep v2.2.0` (`ADR-0051`).** Split out into `opengrep_runner.py` and `npm_audit_runner.py` (`appsec_engine.py` reduced from `923` to `709` LOC), validating `12/12` rules offline (`SEMGREP_SEND_METRICS=off`) with explicit 4-state verdicts (`PASS` / `UNVERIFIED` / `TOOL_MISSING` / `FAIL`).
 
 ### 4.6 Script Inventory (`24` Indexed) & Verified Benchmarks

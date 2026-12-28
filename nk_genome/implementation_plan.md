@@ -9,7 +9,7 @@
 
 1. **Core Modulare & `ADR-0041`:** `24` script indicizzati in `nk_registry_manifest.json` e `229` `.py` in `scripts/` con `0` cicli Tarjan. Facciate top-level `<= 600` LOC e moduli `_internal/` entro `800/1200` LOC.
 2. **Catalogo `Single-SSOT` & `5` Workflow:** Unifica `6` skill, `4` agenti, `5` nodi `[0]..[4]`, `2` profili (`generation`, `standard`) e `5` workflow (`/swarm`, `/teamwork`, `/adr`, `/rsi`, `/validate`).
-3. **Sicurezza `S-OMEGA v2.0` & `NK_Cabina v3.0`:** Protegge `tests/`, `oracle_holdout/` e `governance_lock.json` (`gov-manifest-v2` + EX-06 `gov-seal-v1`). Integra `/validate` (`nk_verify_engine.py`), `opengrep v2.2.0` e confine `NK_Cabina v3.0` (`ADR-0040/0045/0048/0051`).
+3. **Sicurezza `S-OMEGA v2.0` & `NK_Cabina v4`:** Protegge `tests/`, `oracle_holdout/` e `governance_lock.json` (`gov-manifest-v2` + EX-06 `gov-seal-v1`). Integra `/validate` (`nk_verify_engine.py`), `opengrep v2.2.0` e confine `NK_Cabina v4` (`ADR-0040/0045/0048/0051`).
 4. **Automazione Notturna & Vetrina GitHub:** Introduce `Write-Lite Phase 1/2`, `Night-Shift Queue` (`nk_night_queue.py`) e `NK Janitor` (`nk_janitor.py`). Aggiunge `README.md` (EN), `README.it.md` (IT), `LICENSE` (MIT), `CONTRIBUTING.md`, `SECURITY.md` e `6` SVG Dark/Light (`docs/assets/*.svg`) rimuovendo i link ZIP 404.
 
 ---

@@ -47,7 +47,7 @@ C:\Antigravity\
 
 ## 3. Regole di Igiene Workspace (`S-OMEGA v2.0`)
 
-1. **Separazione App & DR:** App in `NK Proget\Locale\`; `G:\` backup DR freddo. `NK_Cabina v3.0` isola il control plane (`ADR-0040/0045/0048/0051`).
+1. **Separazione App & DR:** App in `NK Proget\Locale\`; `G:\` backup DR freddo. `NK_Cabina v4` isola il control plane (`ADR-0040/0045/0048/0051`).
 2. **Corsie & Coda:** Ogni builder usa `.staging/lanes/<lane_id>/`. `nk_night_queue.py` gestisce la coda notturna; `nk_janitor.py` bonifica residui e capsule.
 3. **Topologia `Grid-7` Schema `v4.3`:** `G0:148, G1:172, G2:280, G3:140, G4:197, G5:127, G6:144` (`p0=13`), `98/98` contratti, `41.06s` NVMe.
 4. **CI Cross-OS:** `ubuntu-latest <= 110.0s`, `windows-latest <= 120.0s`, NVMe locale `<= 60.0s`.

@@ -248,7 +248,7 @@ def _append_anchor_jsonl(repo_root: Union[str, Path], payload: Dict[str, Any]) -
     anchor_dir.mkdir(parents=True, exist_ok=True)
     anchor_file = anchor_dir / "session_anchor.jsonl"
     with Win32NamedMutex(anchor_file, timeout_ms=5000):
-        with open(_win_long_path(anchor_file), "a", encoding="utf-8") as handle:
+        with open(_win_long_path(anchor_file), "a", encoding="utf-8", newline="\n") as handle:
             handle.write(json.dumps(payload, ensure_ascii=False) + "\n")
             handle.flush()
             os.fsync(handle.fileno())

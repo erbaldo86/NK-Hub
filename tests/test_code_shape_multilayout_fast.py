@@ -48,7 +48,12 @@ def test_control_plane_fallback_empty_and_hub_root(tmp_path: Path) -> None:
     (tmp_path / "notes.txt").write_text("hi\n", encoding="utf-8")
     _write_py(tmp_path / "other.py")
     assert cs._resolve_scan_dirs(tmp_path, "control-plane") == ("scripts", "tests")
-    assert cs._resolve_scan_dirs(_HUB_ROOT, "control-plane") == ("scripts", "tests")
+    assert cs._resolve_scan_dirs(_HUB_ROOT, "control-plane") == (
+        "scripts",
+        "tests",
+        ".githooks/pre_commit_gate.py",
+        ".agents/workflows/nk_wave_dispatch.py",
+    )
 
 
 @pytest.mark.fast
@@ -103,6 +108,37 @@ def test_control_plane_autodiscovers_mcp_app_and_cabina_core(tmp_path: Path) -> 
         "cabina_core",
         "tests",
     )
+
+
+@pytest.mark.fast
+def test_control_plane_discovers_and_catches_cabina_githooks_and_workflows(
+    tmp_path: Path, capsys: pytest.CaptureFixture
+) -> None:
+    golfed = "def bad(x: int) -> int:\n    a = x + 1; return a\n"
+    _write_py(tmp_path / "cabina_core" / "engine.py")
+    _write_py(tmp_path / "tests" / "test_engine.py", "def test_ok():\n    assert 1\n")
+    _write_py(tmp_path / "cabina_cli.py", golfed)
+    _write_py(tmp_path / ".githooks" / "pre_commit_gate.py", golfed)
+    _write_py(tmp_path / ".agents" / "workflows" / "nk_wave_dispatch.py", golfed)
+    dirs = cs._resolve_scan_dirs(tmp_path, "control-plane")
+    assert dirs == (
+        "cabina_core",
+        "tests",
+        "cabina_cli.py",
+        ".githooks/pre_commit_gate.py",
+        ".agents/workflows/nk_wave_dispatch.py",
+    )
+    assert (
+        cs.main(["--check", "--root", str(tmp_path), "--profile", "control-plane", "--json"]) == 1
+    )
+    out = json.loads(capsys.readouterr().out)
+    assert out["ok"] is False and out["checked_files"] == 5
+    flagged = {r["file_path"] for r in out["regressions"]}
+    assert flagged == {
+        "cabina_cli.py",
+        ".githooks/pre_commit_gate.py",
+        ".agents/workflows/nk_wave_dispatch.py",
+    }
 
 
 @pytest.mark.fast
