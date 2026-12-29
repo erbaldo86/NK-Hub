@@ -66,10 +66,10 @@
     "test_nk_common_cov_tas_sign_fast.py": "306c4daf7c4bf701c08ae063392d2557c1376e03e366c2659ef13d47fb20f610",
     "test_nk_common_dast_nvme_cov_fast.py": "c753bc4a9a65c4b497758764df043586d1982a66bab7e4a121271a4fb1550983",
     "test_nk_common_storage_firewall_cov_fast.py": "deddca27d04c9a0f6167ea64e0eb1578feee9a2154fdc7e5ce2de0d0305a5dcc",
-    "test_nk_verify_codeshape_cli_fast.py": "e491c402a834afca3439104ed912ef1ed5896ef909f6044c8850d23e83db04af",
+    "test_nk_verify_codeshape_cli_fast.py": "f49147b5fcd90361abcc5946f6e7c8c19dbb5439f529b6fddd97d5badc6db71a",
     "test_nk_verify_cov_fast.py": "6fc37657dcd9df857f5b3031d408d6736830a420a56ed907d8c11d218197cbd2",
     "test_nk_verify_engine_fast.py": "9a6870de41755e19efeb15ca1f0e0e45807e858e24a22d4f069e200e4e36b7fa",
-    "test_nk_verify_sarif_scoping_fast.py": "ac5e70c482da62b5d8dad048b3ccb9ad223be656cd877e673c5e746191983a44",
+    "test_nk_verify_sarif_scoping_fast.py": "1ad45a720d56cdc000b7a5eb40a80b0efbf846925b4656b79f016d0d46865ef7",
     "test_platform_runner_fast.py": "474c111c8dd56622756632f10ca65c4b139a709bde09dbb72d81eea402461db0",
     "test_pre_commit_gate_fast.py": "5d93db2bd7096ec46e1f8a80959eee186bf248ded0afa00a9a0209b7dd06d85a",
     "test_project_contract_v4.py": "6fa52a4c581f52d7f2803a16b37f651449151210b03e731af017a15e300c35f8",
@@ -110,5 +110,5 @@
     "vectors/hook_write_gate_cases.json": "cc89b78ba39f2986de7be5a1e506a9c442c2974a9adbd471771590e5ea43de59",
     "vectors/intent_cases.json": "8bf5f8f103b022e602c0e0233578251b1d1be5d9d97f04f8a443237c67c093a9"
   },
-  "combined_sha256": "76aac6283990d28e764fddf878359c0b1758c7271a54da73e0bf066b7101ba68"
+  "combined_sha256": "9db6338aff716a9fad23985e30a4a63537051c5cbf0c9804c8386771d52e3d95"
 }

@@ -151,14 +151,15 @@ def resolve_code_shape_baseline_path(
 
 def should_skip_code_shape(root: Path, prof: str, base: Mapping[str, Any]) -> bool:
     """Salta _run_code_shape_guard per generic o app-repo-fullstack legacy v1/senza policy."""
-    canon = canonicalize_profile(prof) or prof
-    if canon == "generic":
-        return True
-    if canon != "app-repo-fullstack":
-        return False
     proj_fp = root / "nk_project.json"
     pol_fp = root / POLICY_REL
     if _has_reparse_in_chain(proj_fp, root) or _has_reparse_in_chain(pol_fp, root):
+        return False
+    canon = canonicalize_profile(prof) or prof
+    if canon == "generic":
+        contract = load_project_contract(root, reparse_fn=is_reparse_entry)
+        return not contract.project_json_corrupt
+    if canon != "app-repo-fullstack":
         return False
     contract = load_project_contract(root, reparse_fn=is_reparse_entry)
     if contract.is_codeshape_enforced_without_policy:

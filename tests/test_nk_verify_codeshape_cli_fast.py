@@ -120,7 +120,9 @@ def test_ast_guard_code_shape_flags_new_and_app_repo_violations(tmp_path: Path) 
 
     app_root = tmp_path / "app_repo"
     (app_root / "nk_genome" / "configs").mkdir(parents=True)
-    (app_root / "nk_project.json").write_text('{"name": "app_repo"}\n', encoding="utf-8")
+    (app_root / "nk_project.json").write_text(
+        '{"schema_version": 1, "name": "app_repo"}\n', encoding="utf-8"
+    )
     (app_root / "nk_genome" / "configs" / "code_shape_policy.json").write_text(
         json.dumps(
             {
@@ -156,7 +158,9 @@ def test_ast_guard_profile_app_repo_vs_control_plane_markers(
     (ext_root / "nk_genome" / "configs" / "code_shape_policy.json").write_text(
         '{"schema_version": "nk-code-shape-v3.1", "profiles": {}}\n', encoding="utf-8"
     )
-    (ext_root / "nk_project.json").write_text(json.dumps({"name": "ext_app"}), encoding="utf-8")
+    (ext_root / "nk_project.json").write_text(
+        json.dumps({"schema_version": 1, "name": "ext_app"}), encoding="utf-8"
+    )
     router_py = ext_root / "src" / "api" / "routes.py"
     router_py.write_text(_non_decl(460), encoding="utf-8")
     assert sn._resolve_code_shape_profile(ext_root) == "app-repo-fullstack"
@@ -178,7 +182,9 @@ def test_ast_guard_profile_app_repo_vs_control_plane_markers(
     hub_like = tmp_path / "hub_cp"
     for rel_d in (".agents/skills", "scripts", "nk_genome"):
         (hub_like / rel_d).mkdir(parents=True)
-    (hub_like / "nk_project.json").write_text(json.dumps({"name": "stray"}), encoding="utf-8")
+    (hub_like / "nk_project.json").write_text(
+        json.dumps({"schema_version": 1, "name": "stray"}), encoding="utf-8"
+    )
     assert sn._resolve_code_shape_profile(hub_like) == "control-plane"
 
     monkeypatch.setattr(sn, "is_reparse_entry", lambda p: p.name == "nk_project.json")
@@ -278,6 +284,7 @@ def test_ast_guard_v31_app_without_policy_uses_custom_baseline(tmp_path: Path) -
     (app_root / "nk_project.json").write_text(
         json.dumps(
             {
+                "schema_version": 1,
                 "name": "v31_app",
                 "code_shape": {
                     "schema_version": "nk-code-shape-v3.1",

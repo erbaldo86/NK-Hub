@@ -110,7 +110,7 @@
     "_internal/nk_common/__init__.py": "be81e6f1ce54a0e0c5164f24eab60f2fae93dc2b1cf136381e88f9798df6545f",
     "_internal/nk_common/catalog.py": "9ee95cea2747c97488b80437a12e079b603034f039564c6b98a990d9456c28d3",
     "_internal/nk_common/catalog_ast_exports.py": "0550741d3d8790334dd7966799d89ec29f40e10fc79adad339dab98215540f7b",
-    "_internal/nk_common/code_shape.py": "b609b1627b1a497304fd53ac79d2b28f2d330c11b1673edc77b192fed06ac29b",
+    "_internal/nk_common/code_shape.py": "d00aa2dcf84b7e3ac0a4b237d8331993e1273c6e88a5b6e82efc9f2978c271d3",
     "_internal/nk_common/code_shape_metrics.py": "7e190d51f444dc2c142494e71eff0b5eb06380f4e09d99b725ece19238b3b686",
     "_internal/nk_common/command_ledger.py": "2dafb99fd434ea474ee8b9f35b06a714d2ceb31621277fa308967b1665bade80",
     "_internal/nk_common/commit_train_crypto.py": "34d05f06febc00a506606d28085d03fc64e9d98564774ca1c854c8ae7c596a6f",
@@ -267,7 +267,7 @@
     "_internal/nk_verify_engine/prover_sandbox_policy.py": "ae488dadec5557224054f727a0a4e0ec5f41488a0a4d59b7083116e368eb24bb",
     "_internal/nk_verify_engine/sarif_normalizer.py": "6320a8d6082dca53686c20c454ac0df6d6d38fd271f585827fe587dd2336631c",
     "_internal/nk_verify_engine/sarif_parsers.py": "6890a2ba73f32c73343f8cd7e454632898b9c582c4b6e3a070593083a3e4c6e5",
-    "_internal/nk_verify_engine/sarif_scoping.py": "0f5ff77205a43745d5210d2ab9b38dce916dfc09e5d6c17a8bd91b9e77fb2615",
+    "_internal/nk_verify_engine/sarif_scoping.py": "cd7381303a6eef3ae80eedca723c01dbda361b28c513db2736d94223861decb0",
     "_internal/nk_verify_engine/sarif_tool_runners.py": "473833a43128d6fe27dfc6825a8797668a788f5ada8ace117c52556101bca21a",
     "_internal/platform_runner/__init__.py": "60bb948bc0e5491f0ab4b313799ed845e7063d5d8344960d6f136861d1d1a0c2",
     "_internal/platform_runner/evidence_cache.py": "43f8af6bf96c7f06a939d98dc453227d3c3604abdb15a557c8027019e95bcdee",
@@ -383,5 +383,5 @@
     "tensor_rsi.py": "24e837765ef4c685e4da5506d526436b852661a8b06da681b92806ff8a059fc5",
     "win32_2pc_engine.py": "59a21ef9be700e659091a374ebbd6c1d247de4d781195b638c91652fa855f339"
   },
-  "combined_sha256": "ce8875c4606ca27ec4af391df8da6f1bc24f67455475fefb2e116f935aeacabf"
+  "combined_sha256": "313f74354b66224ae0d9601c7baadd2cf085672ac7cb8bcad9bfabe15ca1f83c"
 }

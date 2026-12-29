@@ -160,7 +160,9 @@ def test_code_shape_guard_skips_app_repo_deep_module_or_missing_policy(tmp_path:
     # Case 1: app-repo without nk_genome/configs/code_shape_policy.json
     app_no_pol = tmp_path / "app_no_pol"
     (app_no_pol / "src_app").mkdir(parents=True)
-    (app_no_pol / "nk_project.json").write_text('{"name": "crm"}\n', encoding="utf-8")
+    (app_no_pol / "nk_project.json").write_text(
+        '{"schema_version": 1, "name": "crm"}\n', encoding="utf-8"
+    )
     big_py = app_no_pol / "src_app" / "router.py"
     big_py.write_text(_non_decl_py(480), encoding="utf-8")
     assert sn._run_code_shape_guard(app_no_pol, [(big_py, "", big_py.read_text("utf-8"))]) == []
@@ -217,6 +219,7 @@ def test_code_shape_guard_v31_app_custom_baseline_and_safety(tmp_path: Path) -> 
     proj_fp.write_text(
         json.dumps(
             {
+                "schema_version": 1,
                 "name": "v31_demo",
                 "code_shape": {
                     "schema_version": "nk-code-shape-v3.1",
@@ -248,7 +251,13 @@ def test_code_shape_guard_v31_app_custom_baseline_and_safety(tmp_path: Path) -> 
 
     # v3.1 app without baseline falls back to legacy v1 arch_baseline treated as {}.
     proj_fp.write_text(
-        json.dumps({"name": "v31_demo", "code_shape": {"schema_version": "nk-code-shape-v3.1"}}),
+        json.dumps(
+            {
+                "schema_version": 1,
+                "name": "v31_demo",
+                "code_shape": {"schema_version": "nk-code-shape-v3.1"},
+            }
+        ),
         encoding="utf-8",
     )
     regs_v1_ign = sn._run_code_shape_guard(app, [(router_py, "", router_py.read_text("utf-8"))])
@@ -269,7 +278,10 @@ def test_code_shape_guard_v31_app_custom_baseline_and_safety(tmp_path: Path) -> 
         assert sc.normalize_safe_baseline_rel(bad_rel) is None
         proj_fp.write_text(
             json.dumps(
-                {"code_shape": {"schema_version": "nk-code-shape-v3.1", "baseline": bad_rel}}
+                {
+                    "schema_version": 1,
+                    "code_shape": {"schema_version": "nk-code-shape-v3.1", "baseline": bad_rel},
+                }
             ),
             encoding="utf-8",
         )
@@ -286,26 +298,36 @@ def test_code_shape_guard_reparse_never_skips(
 
     app = tmp_path / "reparse_app"
     (app / "nk_genome" / "configs").mkdir(parents=True)
-    (app / "nk_project.json").write_text('{"name": "demo"}', encoding="utf-8")
+    (app / "nk_project.json").write_text('{"schema_version": 1, "name": "demo"}', encoding="utf-8")
     (app / "nk_genome" / "configs" / "code_shape_policy.json").write_text(
         '{"schema_version": "nk-code-shape-v3.1", "profiles": {}}', encoding="utf-8"
     )
+    assert sc.should_skip_code_shape(app, "generic", {}) is True
     with monkeypatch.context() as mp:
         mp.setattr(sc, "is_reparse_entry", lambda p: Path(p).name == "nk_project.json")
         assert sc.should_skip_code_shape(app, "app-repo", {}) is False
+        assert sc.should_skip_code_shape(app, "generic", {}) is False
     with monkeypatch.context() as mp:
         mp.setattr(sc, "is_reparse_entry", lambda p: Path(p).name == "code_shape_policy.json")
         assert sc.should_skip_code_shape(app, "app-repo", {}) is False
+        assert sc.should_skip_code_shape(app, "generic", {}) is False
+
+    # Corrupt JSON or missing schema_version on nk_project.json never skips generic enforcement.
+    proj_fp = app / "nk_project.json"
+    proj_fp.write_text("{bad", encoding="utf-8")
+    assert sc.should_skip_code_shape(app, "generic", {}) is False
+    proj_fp.write_text('{"name": "demo"}', encoding="utf-8")
+    assert sc.should_skip_code_shape(app, "generic", {}) is False
 
     # Reparse point on code_shape.baseline is blocked.
-    proj_fp = app / "nk_project.json"
     proj_fp.write_text(
         json.dumps(
             {
+                "schema_version": 1,
                 "code_shape": {
                     "schema_version": "nk-code-shape-v3.1",
                     "baseline": "code_shape_baseline.json",
-                }
+                },
             }
         ),
         encoding="utf-8",

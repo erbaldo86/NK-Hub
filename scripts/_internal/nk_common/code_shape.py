@@ -22,22 +22,17 @@ if _IN_HUB and ".staging" in (low := [part.lower() for part in _THIS_DIR.parts])
 sys.path[:0] = [item for item in _PATHS if item not in sys.path]
 
 if _IN_HUB:
-    from _internal.nk_common.code_shape_metrics import find_cross_package_private_access
-    from _internal.nk_common.code_shape_metrics import compute_cyclomatic_complexity, make_violation
-    from _internal.nk_common.code_shape_metrics import compute_cognitive_complexity, is_test_path
-    from _internal.nk_common.code_shape_metrics import check_indent_golfing_shape, compute_sloc_fmt
-    from _internal.nk_common.code_shape_metrics import compute_bytes_per_loc, validate_safe_rel_path
-    from _internal.nk_common.code_shape_metrics import count_function_params, inspect_module_hygiene
-    from _internal.nk_common.code_shape_metrics import compute_max_nesting, is_ast_declarative
-    from _internal.nk_common.code_shape_metrics import merge_policy_dicts, normalize_rel_path
-    from _internal.nk_common.code_shape_metrics import STAGING_PREFIX_RE
+    from _internal.nk_common.code_shape_metrics import (STAGING_PREFIX_RE, is_test_path,
+        check_indent_golfing_shape, compute_bytes_per_loc, compute_cognitive_complexity,
+        compute_cyclomatic_complexity, compute_max_nesting, compute_sloc_fmt, count_function_params,
+        find_cross_package_private_access, inspect_module_hygiene, is_ast_declarative,
+        make_violation, merge_policy_dicts, normalize_rel_path, validate_safe_rel_path)
 else:
-    from nk_code_shape_metrics import check_indent_golfing_shape, find_cross_package_private_access
-    from nk_code_shape_metrics import compute_cognitive_complexity, compute_cyclomatic_complexity
-    from nk_code_shape_metrics import inspect_module_hygiene, is_test_path, validate_safe_rel_path
-    from nk_code_shape_metrics import compute_bytes_per_loc, count_function_params, make_violation
-    from nk_code_shape_metrics import compute_max_nesting, is_ast_declarative, merge_policy_dicts
-    from nk_code_shape_metrics import STAGING_PREFIX_RE, compute_sloc_fmt, normalize_rel_path
+    from nk_code_shape_metrics import (STAGING_PREFIX_RE, check_indent_golfing_shape, is_test_path,
+        compute_bytes_per_loc, compute_cognitive_complexity, compute_cyclomatic_complexity,
+        compute_max_nesting, compute_sloc_fmt, count_function_params, inspect_module_hygiene,
+        find_cross_package_private_access, is_ast_declarative, make_violation, merge_policy_dicts,
+        normalize_rel_path, validate_safe_rel_path)
 
 JsonDict, JsonMap = dict[str, Any], Mapping[str, Any]
 _V4, _POL = "nk-code-shape-v4.0", "nk_genome/configs/code_shape_policy.json"
@@ -129,11 +124,17 @@ def _valid_rel_dir(root: Path, raw_dir: Any, allow_py: bool = False) -> str | No
     return cand.relative_to(root).as_posix() if cand is not None else None
 
 
+def _load_npc() -> Any:
+    try:
+        from _internal.nk_common import nk_project_contract as npc
+    except ImportError:
+        return None
+    return npc
+
+
 def _resolve_project_defaults(root: Path, cp: str | None, cb: str | None) -> tuple[str, Path]:
     def_bl = root / "nk_tracking/arch_baseline.json"
-    if _IN_HUB:
-        from _internal.nk_common import nk_project_contract as npc
-
+    if _IN_HUB and (npc := _load_npc()) is not None:
         c = npc.load_project_contract(root, reparse_fn=_has_reparse)
         bp = npc.resolve_baseline_path(root, contract=c, reparse_fn=_has_reparse)
         fb = bp if bp and bp.is_file() else def_bl
@@ -490,8 +491,7 @@ __all__ = [
     "compute_cognitive_complexity", "compute_cyclomatic_complexity", "compute_max_nesting",
     "compute_sloc_fmt", "count_function_params", "evaluate_baseline_ratchet",
     "evaluate_file_shape", "find_cross_package_private_access", "generate_baseline",
-    "inspect_module_hygiene", "is_ast_declarative", "load_code_shape_policy", "main",
-]
+    "inspect_module_hygiene", "is_ast_declarative", "load_code_shape_policy", "main"]
 
 if __name__ == "__main__":
     raise SystemExit(main())
