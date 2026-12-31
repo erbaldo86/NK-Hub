@@ -48,12 +48,16 @@ _POOL_FALLBACK_ERRORS = (
 )
 
 
-def _is_reparse_safe(path: Path) -> bool:
+def _is_reparse_unsafe(path: Path) -> bool:
     try:
         st = os.lstat(path)
         return stat.S_ISLNK(st.st_mode) or (getattr(st, "st_file_attributes", 0) & 0x400) != 0
     except OSError:
         return True
+
+
+def _is_reparse_safe(path: Path) -> bool:
+    return _is_reparse_unsafe(path)
 
 
 def _read_json_dict_safe(path: Path) -> Optional[Dict[str, Any]]:

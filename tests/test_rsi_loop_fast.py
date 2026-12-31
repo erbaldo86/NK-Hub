@@ -338,10 +338,11 @@ def test_rsi_collect_static_ast_issues_enforces_code_shape_ratchet(tmp_path: Pat
 
 
 @pytest.mark.fast
-def test_rsi_code_shape_target_guards_and_hub_scripts_dir(tmp_path: Path) -> None:
-    import unittest.mock as mock
-
+def test_rsi_code_shape_target_guards_and_hub_scripts_dir(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     from _internal.rsi_convergence_engine import rsi_loop_cli_helpers as hlp
+    from _internal.rsi_convergence_engine import rsi_profile_policy as rpp
 
     # Ancestor dir named '.staging' must not hide scripts/ or tests/ targets (DEEP-08).
     nested_root = tmp_path / ".staging" / "mirror_hub"
@@ -364,10 +365,8 @@ def test_rsi_code_shape_target_guards_and_hub_scripts_dir(tmp_path: Path) -> Non
     seen_dirs: list[str] = []
     fake_root = tmp_path / "untrusted_root"
     (fake_root / "scripts").mkdir(parents=True)
-    with mock.patch.object(
-        hlp, "_eval_code_shape_chunk", side_effect=lambda pay: seen_dirs.append(pay[0]) or []
-    ):
-        hlp._run_code_shape_reports(fake_root, [("scripts/m.py", b"X = 1\n")], {})
+    monkeypatch.setattr(rpp, "_eval_code_shape_chunk", lambda pay: seen_dirs.append(pay[0]) or [])
+    hlp._run_code_shape_reports(fake_root, [("scripts/m.py", b"X = 1\n")], {})
     assert seen_dirs == [str((HUB_ROOT / "scripts").resolve())]
     import pickle
 

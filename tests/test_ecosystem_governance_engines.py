@@ -6,10 +6,12 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import hmac
+import importlib.util
 import json
 import os
 from pathlib import Path
 import sys
+import tempfile
 from typing import Any, Dict, List, Tuple
 
 import pytest
@@ -358,14 +360,6 @@ def _exec_wave_dispatch(raw_args: Dict[str, Any]) -> Tuple[Dict[str, Any], List[
     async def _fake_parallel(items: List[Any], fn: Any) -> List[Any]:
         return [await fn(it) for it in items]
 
-    ns: Dict[str, Any] = {
-        "__name__": "nk_wave_dispatch_test",
-        "args": raw_args,
-        "phase": lambda _n: None,
-        "log": lambda *_a: None,
-        "agent": _fake_agent,
-        "parallel": _fake_parallel,
-    }
     body_src = src.split("\n_ALLOWED_LEAF_AGENTS", 1)
     assert len(body_src) == 2
     head_clean = [
@@ -379,9 +373,25 @@ def _exec_wave_dispatch(raw_args: Dict[str, Any]) -> Tuple[Dict[str, Any], List[
     preamble = "async def __runner():\n    global args, phase, log, agent, parallel\n"
     indented = "\n".join(f"    {ln}" for ln in body_lines)
     epilogue = "\n    globals().update({k: v for k, v in locals().items() if k != '__runner'})\n"
-    exec(compile(preamble + indented + epilogue, str(wf_path), "exec"), ns)
-    asyncio.run(ns["__runner"]())
-    return ns, calls
+    runner_src = preamble + indented + epilogue
+    with tempfile.TemporaryDirectory() as tmp_dir:
+        mod_path = Path(tmp_dir) / "nk_wave_dispatch_test.py"
+        mod_path.write_text(runner_src, encoding="utf-8", newline="\n")
+        spec = importlib.util.spec_from_file_location("nk_wave_dispatch_test", mod_path)
+        assert spec is not None and spec.loader is not None
+        mod = importlib.util.module_from_spec(spec)
+        mod.__dict__.update(
+            {
+                "args": raw_args,
+                "phase": lambda _n: None,
+                "log": lambda *_a: None,
+                "agent": _fake_agent,
+                "parallel": _fake_parallel,
+            }
+        )
+        spec.loader.exec_module(mod)
+        asyncio.run(mod.__runner())
+        return dict(vars(mod)), calls
 
 
 def _wave_task(idx: int, ws: str = "branch") -> Dict[str, Any]:

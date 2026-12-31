@@ -25,13 +25,13 @@
     "test_builder_mutation_cov_fast.py": "bc49bd8937c1a73c7c772f8fb938964a0981dc590f9f78f2314af47815eb2751",
     "test_cleanup_dev_servers_cov_fast.py": "2f257e8d5b40c8fe33b752de184d6e0882076fa436841bda3faa8dcd25833c82",
     "test_code_shape_fast.py": "7c014802814e648fa91a9db25315e05357b980fe9c6ef0dbdce58e4ca38becf8",
-    "test_code_shape_multilayout_fast.py": "e0e980c6c4d4181cbb3770f76996cba4f22a85af739d32265de1d8b49e22ecba",
+    "test_code_shape_multilayout_fast.py": "684625cb202c6a35ccb9c142095e041e40d126bd82c35e8faa81cf1efec1ae61",
     "test_complexity_core_burn_fast.py": "a7a7725e2d5a615a313f7ecc1b0ebfd1f0ec937d0bf052ad82f1e260d04be8f0",
     "test_dag_layer_scc_and_stores_fast.py": "ce411668905d565005f7fd73d5a879951775ad2d3ca66c86876a2549c8fb0249",
     "test_dast_e2e_cli_cov_fast.py": "e3d0c7083a2e03e7a709514bc6ce04edb9e2a0ff50c19e95fc65aaae14f87723",
     "test_dast_holdout_fast.py": "577a22e6084a2b4fcafd9351ef10d79f2e601112b81ac35a4fd7fac0616b25bd",
     "test_dast_snapshot_holdout_cov_fast.py": "f853383a6cd938e7a02b8fc76b3f923b3f2621d77a5bc03ea707c3672c6b486c",
-    "test_ecosystem_governance_engines.py": "c05c43bd251db04a2f9c6d171a6346bfd3624a9e2fae3544d3feb63db98294d1",
+    "test_ecosystem_governance_engines.py": "eaebc4c5dc677edf2dc13bd34e9e43e8b232b080d3dbdc53ce09ad1b967eb07f",
     "test_fault_isolation_hub_fast.py": "ce859d9b8b2eecc525bb368bdc6c7a0d1428c3d4c78a505ae007f68534d3cc61",
     "test_g0_p0_fast.py": "21c81f3c8bf716e7848a5f9ec379015fba816c180a3331365a8edafcd059b365",
     "test_gt14_and_coexecutor_split_fast.py": "8d89fe296a068bf1e6bdc2d72f3c741d99ea80a967feff82cf52b8ae9c355e2a",
@@ -84,7 +84,7 @@
     "test_rsi_eco_bootstrap_polish_cov_fast.py": "43b166a8a4c6d06c79406b1372027bf556a40a520d9d018f173f2d82dfb5274c",
     "test_rsi_eco_verify_cov_fast.py": "c824eaba394239a419ac6fc4ce02e86650149ae532e617fca020ed59c4b2f61b",
     "test_rsi_epistemic_canary_cov_fast.py": "347eb9b4511b125133c644e5c5660d9ab7ceeb57a700f762ceee24f72800e563",
-    "test_rsi_loop_fast.py": "ffb20aed7992b7ff7ed50da7109bcc1bb9af680a9dcdaf800f36e0cb5122f8c2",
+    "test_rsi_loop_fast.py": "8b3ce89ebd254f791359e6d4e9b1b13e3909ebbb971cfbc4f69fffaddb2b491d",
     "test_sbfl_bridge_cov_fast.py": "a2fce8f009895e9f77fe98d2025650bfe369fe73047fae24a036a3e18a2616b3",
     "test_scaffolder_qbm_fast.py": "87f8e7c6f1498ddf641018ddfccc3f8cb961a5928c20f94ddc7811510d6132ed",
     "test_session_handoff_memory_fast.py": "f0a4f85305c0a46e42f857a99677a438e7c6423b4accec8ae5834f97373f87cf",
@@ -110,5 +110,5 @@
     "vectors/hook_write_gate_cases.json": "cc89b78ba39f2986de7be5a1e506a9c442c2974a9adbd471771590e5ea43de59",
     "vectors/intent_cases.json": "8bf5f8f103b022e602c0e0233578251b1d1be5d9d97f04f8a443237c67c093a9"
   },
-  "combined_sha256": "9db6338aff716a9fad23985e30a4a63537051c5cbf0c9804c8386771d52e3d95"
+  "combined_sha256": "c68089c58ef61a7819f93787cba11279f32c048d9b2e509305a31c24472db9a0"
 }

@@ -429,7 +429,8 @@ def evaluate_baseline_ratchet(reports: Any, baseline: Any, *, policy: Any = None
     bf = baseline.get("files") if isinstance(baseline, Mapping) else None
     fold, strip, bmap = os.name == "nt", STAGING_PREFIX_RE.sub, {}
     for key, val in (bf if isinstance(bf, Mapping) else {}).items():
-        bmap[(nk := strip("", normalize_rel_path(key))).lower() if fold else nk] = val
+        nk = strip("", normalize_rel_path(key))
+        bmap[nk.lower() if fold else nk] = val
     regs, gf, ratchet = [], [], _Ratchet().file
     for rep in reps:
         rel = strip("", normalize_rel_path(str(rep["file_path"])))

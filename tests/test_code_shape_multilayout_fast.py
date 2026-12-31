@@ -368,3 +368,19 @@ def test_code_shape_explicit_imports_no_star() -> None:
     assert "*" not in standalone_names
     assert set(hub_names) == set(standalone_names)
     assert len(set(hub_names)) == 16
+
+
+@pytest.mark.fast
+def test_evaluate_baseline_ratchet_case_sensitive_posix(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(cs.os, "name", "posix")
+    v = {"rule_id": "CS-COGC", "symbol_name": "f", "line_number": 1, "message": "cogc 16 > 15."}
+    rep = {"file_path": "scripts/Mod.py", "lines": 10, "max_cogc": 16, "violations": [v]}
+    base_exact = {"files": {"scripts/Mod.py": {"lines": 10, "max_cogc": 16, "violations": [v]}}}
+    assert cs.evaluate_baseline_ratchet(rep, base_exact)["ok"] is True
+
+    base_lower = {"files": {"scripts/mod.py": {"lines": 10, "max_cogc": 16, "violations": [v]}}}
+    res_miss = cs.evaluate_baseline_ratchet(rep, base_lower)
+    assert res_miss["ok"] is False and len(res_miss["regressions"]) == 1
+
+    monkeypatch.setattr(cs.os, "name", "nt")
+    assert cs.evaluate_baseline_ratchet(rep, base_lower)["ok"] is True
