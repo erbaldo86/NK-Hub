@@ -401,7 +401,9 @@ def test_cli_fastpath_ro_confidentiality_checks(
     assert cfh._ro_query_needs_deep({"Query": "governance_lock"}, (), (), str(safe_ws)) is True
     assert cfh._ro_query_needs_deep({"Query": "plain_symbol"}, (), (), str(safe_ws)) is False
     assert cfh._ro_needs_deep_confidentiality_check({"Path": "README.md"}, str(safe_ws)) is False
-    assert cfh._ro_needs_deep_confidentiality_check({"Path": ".gemini/x"}, str(safe_ws)) is True
+    assert (
+        cfh._ro_needs_deep_confidentiality_check({"Path": ".gemini/config/x"}, str(safe_ws)) is True
+    )
     assert cfh._extract_raw_payload_root({"workspacePaths": [" ", "/p"]}) == "/p"
     assert cfh._extract_raw_payload_root("not_dict") is None
 

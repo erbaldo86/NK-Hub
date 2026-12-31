@@ -169,11 +169,16 @@ def test_cli_rsi_gate_and_tensor_rsi_help_e2e(
 
 
 @pytest.mark.integration
-def test_detached_pytest_and_dast_sandbox_smoke(tmp_path: Path) -> None:
+def test_detached_pytest_and_dast_sandbox_smoke(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     from _internal.dast_sandbox_runner.e2e_pytest_helpers import DASTSandboxRunner
     from _internal.dast_sandbox_runner.sandbox_fs import ShadowSandbox
     from _internal.nk_common.isolated_test_runner import run_detached_pytest
 
+    monkeypatch.setenv("TEMP", str(tmp_path))
+    monkeypatch.setenv("TMP", str(tmp_path))
+    monkeypatch.setenv("TMPDIR", str(tmp_path))
     mini_ws = tmp_path / "mini_ws"
     (mini_ws / "tests").mkdir(parents=True)
     (mini_ws / "tests" / "test_smoke_ok.py").write_text(

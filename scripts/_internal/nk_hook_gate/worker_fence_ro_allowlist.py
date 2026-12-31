@@ -561,13 +561,20 @@ def _validate_path_verb(verb_raw: str) -> Optional[str]:
     ):
         return None
     p = Path(verb_raw)
-    if not p.is_absolute() or _has_symlink_or_reparse_chain(p):
+    if not p.is_absolute():
         return None
     try:
         same = p.resolve(strict=False) == Path(sys.executable).resolve(strict=False)
+        is_exact_sys_exe = os.path.normcase(os.path.normpath(str(p))) == os.path.normcase(
+            os.path.normpath(sys.executable)
+        )
     except OSError:
         return None
-    return p.name.lower() if same else None
+    if not same:
+        return None
+    if not is_exact_sys_exe and _has_symlink_or_reparse_chain(p):
+        return None
+    return p.name.lower()
 
 
 def _validate_verb_raw(verb_raw: str) -> Optional[str]:

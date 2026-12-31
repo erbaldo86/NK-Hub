@@ -50,7 +50,7 @@ def _make_fake_submod(
         if cov_payload is not None:
             for tok in cmd:
                 if tok.startswith("--cov-report=json:"):
-                    _write_json(Path(tok.split(":", 2)[2]), cov_payload)
+                    _write_json(Path(tok.removeprefix("--cov-report=json:")), cov_payload)
         return types.SimpleNamespace(stdout=stdout, stderr=stderr, returncode=returncode)
 
     return types.SimpleNamespace(run=_run, DEVNULL=-3, recorded=recorded)

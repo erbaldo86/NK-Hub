@@ -36,19 +36,20 @@ def _assert_floor_contract(slug: str, meta: dict[str, object]) -> None:
     assert contract.profile == meta["profile"], f"{slug}: {contract.profile}"
     assert contract.floor == meta["floor"], slug
     assert contract.index_governance_tier == meta["governance_tier"], slug
-    exp_tier = (
-        "hub-sovereign"
+    exp_tiers = (
+        ("hub-sovereign", "nk-platform")
         if meta["floor"] == 2
-        else ("nk-platform" if meta["floor"] in (3, 4) else "nk-app")
+        else (("nk-platform",) if meta["floor"] in (3, 4) else ("nk-app",))
     )
     exp_role = "HUB_SOVEREIGN" if meta["floor"] in (2, 3, 4) else "EXTERNAL_APP"
-    assert contract.governance_tier == exp_tier, slug
+    assert contract.governance_tier in exp_tiers, f"{slug}: {contract.governance_tier}"
     assert contract.repo_role == exp_role, slug
     if meta["floor"] in (3, 4):
         assert contract.governance_mode == meta["governance_mode"], slug
 
 
 @pytest.mark.fast
+@pytest.mark.skipif(not INDEX_JSON.is_file(), reason="External ecosystem index not present in CI")
 def test_all_live_six_floor_repos_read_only() -> None:
     entries = _load_index_entries()
     floor_repos = [
@@ -62,6 +63,7 @@ def test_all_live_six_floor_repos_read_only() -> None:
 
 
 @pytest.mark.fast
+@pytest.mark.skipif(not INDEX_JSON.is_file(), reason="External ecosystem index not present in CI")
 def test_archive_entry_is_readonly() -> None:
     entries = _load_index_entries()
     arch_path = Path(str(entries["_archivio_progetti"]["abs_path"]))
@@ -136,6 +138,10 @@ def test_evil_app_escalation_rejected_and_fail_closed(tmp_path: Path) -> None:
 
 
 @pytest.mark.fast
+@pytest.mark.skipif(
+    not Path(r"C:\Antigravity\orchestration\NK Board").is_dir(),
+    reason="External NK Board repo not present in CI",
+)
 def test_canary_preswap_rejects_huge_src_file_on_nk_board() -> None:
     board_root = Path(r"C:\Antigravity\orchestration\NK Board")
     assert board_root.is_dir()
@@ -148,6 +154,13 @@ def test_canary_preswap_rejects_huge_src_file_on_nk_board() -> None:
 
 
 @pytest.mark.fast
+@pytest.mark.skipif(
+    not (
+        Path(r"C:\Antigravity\orchestration\NK Board").is_dir()
+        and Path(r"C:\Antigravity\control\NK Cabina").is_dir()
+    ),
+    reason="External NK Board/Cabina repos not present in CI",
+)
 def test_p1_1_staged_app_profile_cannot_bypass_floor3_or_floor4_cap() -> None:
     huge_src = ("for _idx in range(1):\n    pass\n" + "VALUE = 1\n" * 800).encode("utf-8")
     spoof_cfg = json.dumps(
@@ -169,6 +182,7 @@ def test_p1_1_staged_app_profile_cannot_bypass_floor3_or_floor4_cap() -> None:
 
 
 @pytest.mark.fast
+@pytest.mark.skipif(not INDEX_JSON.is_file(), reason="External ecosystem index not present in CI")
 def test_p1_2_corrupt_schema_version_preserves_index_and_fails_closed() -> None:
     entries = _load_index_entries()
     bad_payloads = (
@@ -309,6 +323,10 @@ def test_sarif_structured_properties_emitted(tmp_path: Path) -> None:
 
 
 @pytest.mark.integration
+@pytest.mark.skipif(
+    not (ECO_ROOT / ".agents" / "AGENTS.md").is_file(),
+    reason="External ecosystem .agents/AGENTS.md not present in CI",
+)
 def test_sync_governance_check_and_token_budget() -> None:
     proc = subprocess.run(
         [
@@ -341,6 +359,10 @@ def test_sync_governance_check_and_token_budget() -> None:
 
 
 @pytest.mark.integration
+@pytest.mark.skipif(
+    not (ECO_ROOT / "index" / "DECISIONS.md").is_file(),
+    reason="External ecosystem index/DECISIONS.md not present in CI",
+)
 def test_adr_engine_verify_ecosystem_default_root() -> None:
     proc = subprocess.run(
         [

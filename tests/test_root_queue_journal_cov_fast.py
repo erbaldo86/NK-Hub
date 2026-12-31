@@ -121,7 +121,10 @@ def test_nk_hook_gate_inline_temp_dirs_and_worker_fence(
     assert dirs[0] == str(custom_h)
 
     ok_app, app_dir = nhg._inline_appdata_hook_dir()
-    assert (ok_app, bool(app_dir) and app_dir.lower().endswith(r"\nk_hub\hooks")) == (True, True)
+    assert (
+        ok_app,
+        bool(app_dir) and app_dir.replace("\\", "/").lower().endswith("/nk_hub/hooks"),
+    ) == (True, True)
     assert nhg._inline_hdir_has_fence(str(tmp_dir / "missing_hdir")) is False
     assert nhg._inline_has_active_worker_fence() is False
 

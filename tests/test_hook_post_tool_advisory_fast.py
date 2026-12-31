@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import sys
 import time
@@ -715,13 +716,15 @@ def test_post_tool_advisory_reparse_nested_marker_and_fallbacks(
     )
     assert post_tool_advisory._has_reparse_in_chain(bad_py, stop_at=tmp_path / "other") is True
     assert mount_parent in checked_non_anc
-    checked_case: list[Path] = []
-    monkeypatch.setattr(
-        post_tool_advisory,
-        "is_reparse_entry",
-        lambda node: checked_case.append(Path(node)) or Path(node) == mount_parent,
-    )
-    assert (
-        post_tool_advisory._has_reparse_in_chain(bad_py, stop_at=Path(str(repo).upper())) is False
-    )
-    assert mount_parent not in checked_case
+    if os.name == "nt":
+        checked_case: list[Path] = []
+        monkeypatch.setattr(
+            post_tool_advisory,
+            "is_reparse_entry",
+            lambda node: checked_case.append(Path(node)) or Path(node) == mount_parent,
+        )
+        assert (
+            post_tool_advisory._has_reparse_in_chain(bad_py, stop_at=Path(str(repo).upper()))
+            is False
+        )
+        assert mount_parent not in checked_case

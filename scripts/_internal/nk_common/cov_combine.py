@@ -482,6 +482,12 @@ def _compute_analyzed_entries(
     )
 
 
+def _prepare_cov_for_reporting(cov: Any) -> None:
+    prep = getattr(cov, "_prepare_data_for_reporting", None)
+    if callable(prep):
+        prep()
+
+
 def fast_combine_worker_coverage(
     cov_parts_dir: Path,
     mirror_dir: Path,
@@ -519,7 +525,7 @@ def fast_combine_worker_coverage(
                 branch=True,
             )
         cov.combine(data_paths=[str(p) for p in parts], strict=False, keep=False)
-        cov._prepare_data_for_reporting()
+        _prepare_cov_for_reporting(cov)
         fr_morfs = _filter_report_morfs(cov)
         if not fr_morfs:
             return False

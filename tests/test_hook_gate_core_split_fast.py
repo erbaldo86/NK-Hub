@@ -275,6 +275,9 @@ def test_env_gemini_paths_expansion_and_runtime_dirs(
     monkeypatch.setenv("TEMP", str(custom_tmp))
     monkeypatch.setenv("TMP", str(custom_tmp))
     monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "la"))
+    from _internal.nk_common import nvme_storage_guards as nsg
+
+    monkeypatch.setattr(nsg, "_win32_shell_local_appdata", lambda: tmp_path / "la")
     assert env_gemini_paths.expand_temp_env_vars("%TEMP%/a.log").startswith(str(custom_tmp))
     assert env_gemini_paths.expand_temp_env_vars("$env:TMP/b.log").startswith(str(custom_tmp))
     assert env_gemini_paths.expand_temp_env_vars("plain/path") == "plain/path"
@@ -635,6 +638,12 @@ def test_r1_expand_temp_localappdata_and_redir_reparse_hook(
     fake_temp.mkdir(parents=True)
     monkeypatch.delenv("LOCALAPPDATA", raising=False)
     monkeypatch.setenv("TEMP", str(fake_temp))
+    from _internal.nk_common import nvme_storage_guards as nsg
+
+    def _no_shell_appdata(**_kw: object) -> Path:
+        raise OSError("no_shell")
+
+    monkeypatch.setattr(nsg, "resolve_local_appdata_dir", _no_shell_appdata)
     expanded = env_gemini_paths.expand_temp_env_vars("%LOCALAPPDATA%/nk_hub/k.key")
     assert expanded.replace("\\", "/").endswith("/AppData/Local/nk_hub/k.key")
 

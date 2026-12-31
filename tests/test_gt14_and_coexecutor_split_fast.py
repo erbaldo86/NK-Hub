@@ -267,9 +267,13 @@ def test_gt14_benchmark_runner_and_qbm_live_measure(tmp_path: Path) -> None:
     assert (q_ok["no_cache"], q_no, q_er) == (True, None, None)
 
 
-def test_gt14_bundle_probes_diff_mut_and_error_branches(tmp_path: Path) -> None:
+def test_gt14_bundle_probes_diff_mut_and_error_branches(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """Covers AST/DAST/QBM/mutation probes, kwargs normalization, diff/mut, and error fallbacks."""
-    stg = tmp_path / ".staging"
+    for env_k in ("TEMP", "TMP", "TMPDIR"):
+        monkeypatch.setenv(env_k, str(tmp_path))
+    stg, pm = tmp_path / ".staging", tmp_path / ".staging" / "scripts" / "m.py"
     (stg / "scripts" / "schemas").mkdir(parents=True)
     (tmp_path / "tests").mkdir(parents=True)
     (tmp_path / ".agents" / "skills" / "sk1").mkdir(parents=True)
@@ -277,7 +281,7 @@ def test_gt14_bundle_probes_diff_mut_and_error_branches(tmp_path: Path) -> None:
     (tmp_path / "tests" / "test_mod_fast.py").write_text(
         "def test_a():\n    assert True\n", encoding="utf-8"
     )
-    pm, ps, po = stg / "scripts" / "m.py", stg / "scripts" / "schemas" / "s.py", stg / "x.py"
+    ps, po = stg / "scripts" / "schemas" / "s.py", stg / "x.py"
     for fp in (pm, ps, po):
         fp.write_text("X = 1\n", encoding="utf-8")
 

@@ -253,6 +253,9 @@ def test_platform_runner_evidence_cache_and_holdout_detection(
 ) -> None:
     monkeypatch.setenv("NK_EVIDENCE_CACHE_DIR", str(tmp_path / "ev_cache"))
     monkeypatch.setenv("NK_TEST_EX06_ROOT", str(tmp_path / "ex06"))
+    monkeypatch.setenv("TEMP", str(tmp_path))
+    monkeypatch.setenv("TMP", str(tmp_path))
+    monkeypatch.setenv("TMPDIR", str(tmp_path))
     ws = tmp_path / "nk_preview_demo"
     (ws / "backend" / "tests").mkdir(parents=True)
     (ws / "tests" / "holdout").mkdir(parents=True)

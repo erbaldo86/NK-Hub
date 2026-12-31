@@ -115,7 +115,7 @@
     "_internal/nk_common/command_ledger.py": "2dafb99fd434ea474ee8b9f35b06a714d2ceb31621277fa308967b1665bade80",
     "_internal/nk_common/commit_train_crypto.py": "34d05f06febc00a506606d28085d03fc64e9d98564774ca1c854c8ae7c596a6f",
     "_internal/nk_common/commit_train_store.py": "dffaefb16cd895732dcdb095febf3e6590611f267bd6803ecf46621ea5a3d8c5",
-    "_internal/nk_common/cov_combine.py": "7ab68a719dce2d62a582e0422bc8755c3d0d12bea6ac4151d27a3890d2e5e228",
+    "_internal/nk_common/cov_combine.py": "2a3fb2d407f4302cc0f60e19db062d52038391c6f564fb68f33cb9b65bb01b6d",
     "_internal/nk_common/dast_contract.py": "b1240d4e5a751f2840ca8ad96e1ef981cbbc0b1adf24c60bc4a918b7ea91525c",
     "_internal/nk_common/epistemic_firewall_pii.py": "cb97108f47dd710121960eaf68a59065013652e1681c7996e3ced8ab970e656f",
     "_internal/nk_common/epistemic_firewall_rules.py": "5831e2a17c18953f1f88ee10c8a1bf193cd378db303a6487362114855c6fc3f9",
@@ -203,7 +203,7 @@
     "_internal/nk_hook_gate/turbo_ro_external_rules.py": "77f3b5729f66301d7060608f36e7baccd6ce9c37b4e03b501ba58a213bcede9b",
     "_internal/nk_hook_gate/worker_fence_helpers.py": "5fd30355c6ca7f0fe32a71d663bb979b5d49830e2d07e052c1abf3b0e2e03204",
     "_internal/nk_hook_gate/worker_fence_pid.py": "3d8fcadcb0224d477d86323940f2b93c2192da8f5ce2d1c20ab1c48210f01cc3",
-    "_internal/nk_hook_gate/worker_fence_ro_allowlist.py": "e7b41772534a8a86453fabfaab82f754d3b3a9f3da90b882d913a9782965c346",
+    "_internal/nk_hook_gate/worker_fence_ro_allowlist.py": "cd754734e9343e8e931f5fd798b0ac69aa4de8013ff55b9536894c3399fbefde",
     "_internal/nk_hook_gate/worker_fence_ro_primitives.py": "e3dd802c67e996ff1227a5a5c7922245be47e8b4133be886b857cbc4c06ab63d",
     "_internal/nk_hook_gate/worker_fence_ro_pytest.py": "76b500b41d970deb34e0850a05090b3072809337908e8b28a0de59063cb56991",
     "_internal/nk_hook_gate/worker_fence_state.py": "9809a176a407d40902c3be9b78f02d33d29c5e7eeb1087aa20d40d158581d6c2",
@@ -270,7 +270,7 @@
     "_internal/nk_verify_engine/sarif_scoping.py": "cd7381303a6eef3ae80eedca723c01dbda361b28c513db2736d94223861decb0",
     "_internal/nk_verify_engine/sarif_tool_runners.py": "473833a43128d6fe27dfc6825a8797668a788f5ada8ace117c52556101bca21a",
     "_internal/platform_runner/__init__.py": "60bb948bc0e5491f0ab4b313799ed845e7063d5d8344960d6f136861d1d1a0c2",
-    "_internal/platform_runner/evidence_cache.py": "43f8af6bf96c7f06a939d98dc453227d3c3604abdb15a557c8027019e95bcdee",
+    "_internal/platform_runner/evidence_cache.py": "7d0827620b262011121914221255c4029b3e620ac8b5f0eb611159b95aed5b91",
     "_internal/quality_baseline_manager/__init__.py": "b0e46170b3bfcb7ee26cac0937ea8b4ea5028baca88a49b19a081bb725de35b0",
     "_internal/quality_baseline_manager/baseline_writer.py": "974cac918074ef66309bb005970e3ff530d8bc58960e556c86f9b67671fecc07",
     "_internal/quality_baseline_manager/benchmark_collectors.py": "a1c75f44fcb66be11ae9b11d04506309d151d557e61af74978f441e3201159d4",
@@ -383,5 +383,5 @@
     "tensor_rsi.py": "24e837765ef4c685e4da5506d526436b852661a8b06da681b92806ff8a059fc5",
     "win32_2pc_engine.py": "59a21ef9be700e659091a374ebbd6c1d247de4d781195b638c91652fa855f339"
   },
-  "combined_sha256": "279e5338cfb9db97d04e655e8f972296005d7c27fcbb959b912f376bbbc9d84a"
+  "combined_sha256": "fd49b24783602ee71f6ee2ecbdbc8c0e3fa08253c15886700b6b1bdc8b6bd57a"
 }

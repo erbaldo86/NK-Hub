@@ -41,6 +41,8 @@ def _temp_relative_parts(resolved: Path) -> Tuple[str, ...]:
     roots = [Path(tempfile.gettempdir()).resolve()] + [
         Path(v).resolve() for k in ("TEMP", "TMP", "TMPDIR") if (v := os.environ.get(k, "").strip())
     ]
+    if env_la := os.environ.get("LOCALAPPDATA", "").strip():
+        roots.append((Path(env_la) / "Temp").resolve())
     try:
         roots.append((resolve_local_appdata_dir() / "Temp").resolve())
     except OSError:

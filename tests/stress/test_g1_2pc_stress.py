@@ -57,7 +57,7 @@ def _prepare_dual_lane_stress_repo(tmp_path: Path) -> tuple[Path, Dict[str, str]
     sys_tmp = tmp_path / "sys_tmp"
     sys_tmp.mkdir(parents=True, exist_ok=True)
 
-    ex06_st = tmp_path / "ex06_stress"
+    ex06_st = sys_tmp / "ex06_stress"
     ex06_st.mkdir(parents=True, exist_ok=True)
     env = os.environ.copy()
     env["NK_COMMIT_TRAIN_HMAC_KEY_PATH"] = str(ct_key)
@@ -67,7 +67,10 @@ def _prepare_dual_lane_stress_repo(tmp_path: Path) -> tuple[Path, Dict[str, str]
     env["NK_HOOKS_TEMP_DIR"] = str(tmp_path / "hooks_tmp")
     env["NK_PARALLEL_DIR"] = str(tmp_path / "nk_parallel")
     env["LOCALAPPDATA"] = str(tmp_path / "lapp")
-    env["XDG_DATA_HOME"] = str(tmp_path / "lapp")
+    if sys.platform == "win32":
+        env["XDG_DATA_HOME"] = str(tmp_path / "lapp")
+    else:
+        env.pop("XDG_DATA_HOME", None)
     env["TEMP"] = str(sys_tmp)
     env["TMP"] = str(sys_tmp)
     env["TMPDIR"] = str(sys_tmp)
@@ -145,7 +148,7 @@ def test_g1_c020_concurrent_dual_lane_2pc_serialization_stress(
             for fut in (pool.submit(_run_lane, "lane_alpha"), pool.submit(_run_lane, "lane_beta"))
         ]
 
-    assert [rc for rc, _ in results] == [0, 0]
+    assert [rc for rc, _ in results] == [0, 0], results
     assert [payload["status"] for _, payload in results] == ["SUCCESS", "SUCCESS"]
     assert (
         (repo / "scripts" / "lane_alpha.py").is_file(),

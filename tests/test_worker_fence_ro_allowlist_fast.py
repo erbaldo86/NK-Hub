@@ -453,6 +453,7 @@ def test_worker_fence_ro_r2_comment_comma_tilde_and_backtick_cont(
         assert (rc, res["error_code"]) == (2, "FENCE_CMD_FORBIDDEN"), (cmd, res)
 
     assert wfra.has_bad_pytest_flag_impl(["tests/a.py,--junitxml=pwn.xml"], root=repo) is True
+    assert wfh.is_cmd_safe_ro(f'"{sys.executable}" -m pytest -q', root=repo) is True
     for ok_cmd in (
         'ruff check --no-fix --select "E501,F401" scripts/',
         'python scripts/ast_guard_validator.py --target all --allowed-files "src/*.py,tests/*.py"',
@@ -465,3 +466,21 @@ def test_worker_fence_ro_r2_comment_comma_tilde_and_backtick_cont(
     bt_res, bt_rc = wfs.check_worker_fence_cmd(repo, bt_cmd, hooks_dir=hooks, key_file=str(kp))
     assert (bt_rc, bt_res["error_code"]) == (2, "FENCE_CMD_FORBIDDEN")
     _revoke_ro_fence_for_test(repo, hooks, kp, fid)
+
+
+@pytest.mark.fast
+def test_validate_path_verb_allows_exact_symlinked_sys_executable(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from _internal.nk_hook_gate import worker_fence_ro_allowlist as wfra
+
+    monkeypatch.setattr(wfra, "_has_symlink_or_reparse_chain", lambda _p: True)
+    assert wfra.is_cmd_safe_ro_impl(f'"{sys.executable}" -m pytest -q', root=tmp_path) is True
+    assert (
+        wfra.is_cmd_safe_ro_impl(f'"{tmp_path / "evil_python"}" -m pytest -q', root=tmp_path)
+        is False
+    )
+    if sys.platform != "win32":
+        fake_py = "/opt/hostedtoolcache/Python/3.12.16/x64/bin/python"
+        monkeypatch.setattr(wfra.sys, "executable", fake_py)
+        assert wfra.is_cmd_safe_ro_impl(f'"{fake_py}" -m pytest -q', root=tmp_path) is True

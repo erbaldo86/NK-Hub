@@ -50,6 +50,8 @@
         "scripts/_internal/__init__.py",
         "scripts/schemas/**",
         "scripts/platform_runner.py",
+        "scripts/sync_governance.py",
+        "scripts/ecosystem_watchdog.py",
         "scripts/_internal/platform_runner/**",
         "scripts/_internal/safe_cleanup_dev_servers/**",
         "scripts/_internal/nk_common/**"
@@ -75,7 +77,11 @@
         "tests/test_root_queue_journal_cov_fast.py",
         "tests/test_root_verify_ast_rsi_cov_fast.py",
         "tests/test_leaf_bootstrap_fence_fast.py",
-        "tests/test_leaf_crypto_gates_sast_fast.py"
+        "tests/test_leaf_crypto_gates_sast_fast.py",
+        "tests/test_ecosystem_governance_engines.py",
+        "tests/test_v10_2_security_and_gc_fixes.py",
+        "tests/test_legacy_scc_ratchet_fast.py",
+        "tests/test_project_contract_v4.py"
       ],
       "integration_files": [
         "tests/test_integration_e2e.py"

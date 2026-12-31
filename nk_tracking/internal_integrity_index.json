@@ -467,8 +467,8 @@
     "scripts/_internal/nk_common/cov_combine.py": {
       "kind": "internal",
       "package": "nk_common",
-      "sha256": "7ab68a719dce2d62a582e0422bc8755c3d0d12bea6ac4151d27a3890d2e5e228",
-      "loc": 566
+      "sha256": "2a3fb2d407f4302cc0f60e19db062d52038391c6f564fb68f33cb9b65bb01b6d",
+      "loc": 572
     },
     "scripts/_internal/nk_common/dast_contract.py": {
       "kind": "internal",
@@ -995,8 +995,8 @@
     "scripts/_internal/nk_hook_gate/worker_fence_ro_allowlist.py": {
       "kind": "internal",
       "package": "nk_hook_gate",
-      "sha256": "e7b41772534a8a86453fabfaab82f754d3b3a9f3da90b882d913a9782965c346",
-      "loc": 636
+      "sha256": "cd754734e9343e8e931f5fd798b0ac69aa4de8013ff55b9536894c3399fbefde",
+      "loc": 643
     },
     "scripts/_internal/nk_hook_gate/worker_fence_ro_primitives.py": {
       "kind": "internal",
@@ -1397,8 +1397,8 @@
     "scripts/_internal/platform_runner/evidence_cache.py": {
       "kind": "internal",
       "package": "platform_runner",
-      "sha256": "43f8af6bf96c7f06a939d98dc453227d3c3604abdb15a557c8027019e95bcdee",
-      "loc": 355
+      "sha256": "7d0827620b262011121914221255c4029b3e620ac8b5f0eb611159b95aed5b91",
+      "loc": 357
     },
     "scripts/_internal/quality_baseline_manager/__init__.py": {
       "kind": "internal",

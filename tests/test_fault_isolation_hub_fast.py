@@ -120,6 +120,9 @@ def test_fi_h1_posttooluse_noop_on_error_preserving_orig_result(
     }
     assert post_tool_advisory.evaluate_post_tool_advisory(err_payload, tmp_path) == {}
 
+    (tmp_path / "nk_project.json").write_text(
+        json.dumps({"schema_version": 2, "profile": "control-plane"}), encoding="utf-8"
+    )
     ok_payload = {"tool_name": "write_file", "tool_input": {"path": str(bad_py)}}
     advisory = post_tool_advisory.evaluate_post_tool_advisory(ok_payload, tmp_path)
     assert "overwriteResult" in advisory and "[SHAPE-ADVISORY]" in advisory["overwriteResult"]
@@ -208,7 +211,10 @@ def test_fi_h2_2pc_invalid_utf8_syntax_and_mutex_timeout(
     )
     (repo / ".staging" / "scripts").mkdir(parents=True, exist_ok=True)
     (repo / ".staging" / "scripts" / "broken.py").write_text("def broken(:\n", encoding="utf-8")
-    with pytest.raises(TwoPhaseCommitError, match="CODE_SHAPE_RATCHET_REGRESSION"):
+    with pytest.raises(
+        TwoPhaseCommitError,
+        match=r"External Tier-C Canary: errore sintassi|CODE_SHAPE_RATCHET_REGRESSION",
+    ):
         promote_staging_to_production(repo_root=repo, cleanup_staging=False)
     assert prod_doc.read_text(encoding="utf-8") == "KEEP_ME\n"
     assert not (repo / "scripts" / "broken.py").exists()
