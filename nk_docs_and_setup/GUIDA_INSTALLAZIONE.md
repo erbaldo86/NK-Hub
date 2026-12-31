@@ -2,7 +2,7 @@
 
 > **Release:** `NK Hub v2.0.3` · **Core Engine ABI:** `1.0.0-Generation` (compatibile con `generation` e `standard`)  
 > **Suite verificata:** `Grid-7` Schema `v5.0` (**`EX-06` `gov-seal-v1`**, **`64` ADR**, **`NK-CodeShape-v3.1`**)  
-> **Repository:** **[github.com/erbaldo86/NK-Hub](https://github.com/erbaldo86/NK-Hub)** · **ZIP opzionale:** **[Releases (latest)](https://github.com/erbaldo86/NK-Hub/releases/latest)**  
+> **Repository:** **[github.com/erbaldo86/NK-Core](https://github.com/erbaldo86/NK-Core)** · **ZIP opzionale:** **[Releases (latest)](https://github.com/erbaldo86/NK-Core/releases/latest)**  
 > **Guide collegate:** **[Vetrina IT](../README.it.md)** | **[README EN](../README.md)** | **[Mappa Libreria](00_MAPPA_LIBRERIA_NK.md)** | **[Patch Notes](../nk_genome/PATCH_NOTES.md)**
 
 ---
@@ -19,14 +19,14 @@
 ## 2. Installazione in 3 passaggi
 
 ### Passaggio 1: clona il repository
-Clona `https://github.com/erbaldo86/NK-Hub.git` dentro `<workspace>/NK_Hub` (ad esempio `C:\Antigravity\NK_Hub`):
+Clona `https://github.com/erbaldo86/NK-Core.git` dentro `<workspace>/NK_Hub` (ad esempio `C:\Antigravity\NK_Hub`):
 
 ```bash
-git clone https://github.com/erbaldo86/NK-Hub.git NK_Hub
+git clone https://github.com/erbaldo86/NK-Core.git NK_Hub
 cd NK_Hub
 ```
 
-In alternativa puoi scaricare lo ZIP One-Click dalla pagina [GitHub Releases (latest)](https://github.com/erbaldo86/NK-Hub/releases/latest) ed estrarlo nella cartella `<workspace>/`.
+In alternativa puoi scaricare lo ZIP One-Click dalla pagina [GitHub Releases (latest)](https://github.com/erbaldo86/NK-Core/releases/latest) ed estrarlo nella cartella `<workspace>/`.
 
 Gli installer creano questa struttura:
 * `.agents/`: bridge IDE (`AGENTS.md`, `plugins.json`, `skills.json`).

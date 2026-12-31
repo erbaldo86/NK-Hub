@@ -15,10 +15,10 @@
 > Questo file raccoglie i passaggi di installazione di **`NK Hub v2.0.3`** (`Core ABI 1.0.0-Generation`). Per la panoramica visiva e l'architettura completa apri **[../README.it.md](../README.it.md)** ([English](../README.md)).
 
 <p align="center">
-  <a href="https://github.com/erbaldo86/NK-Hub/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/erbaldo86/NK-Hub/actions/workflows/ci.yml/badge.svg"></a>
-  <a href="https://github.com/erbaldo86/NK-Hub/releases/latest"><img alt="Release v2.0.3" src="https://img.shields.io/badge/Release-v2.0.3-185862?style=flat-square"></a>
+  <a href="https://github.com/erbaldo86/NK-Core/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/erbaldo86/NK-Core/actions/workflows/ci.yml/badge.svg"></a>
+  <a href="https://github.com/erbaldo86/NK-Core/releases/latest"><img alt="Release v2.0.3" src="https://img.shields.io/badge/Release-v2.0.3-185862?style=flat-square"></a>
   <img alt="Core ABI 1.0.0-Generation" src="https://img.shields.io/badge/Core_ABI-1.0.0--Generation-13161B?style=flat-square">
-  <a href="https://github.com/erbaldo86/NK-Hub/actions/workflows/ci.yml"><img alt="Grid-7 1,208 Tests" src="https://img.shields.io/badge/Grid--7-1%2C208_Tests-22583F?style=flat-square"></a>
+  <a href="https://github.com/erbaldo86/NK-Core/actions/workflows/ci.yml"><img alt="Grid-7 1,208 Tests" src="https://img.shields.io/badge/Grid--7-1%2C208_Tests-22583F?style=flat-square"></a>
   <a href="../nk_genome/configs/tensor_rsi/test_grid_manifest.json"><img alt="Contracts 98/98" src="https://img.shields.io/badge/Contracts-98%2F98-22583F?style=flat-square"></a>
   <a href="../DECISIONS.md"><img alt="ADRs 58" src="https://img.shields.io/badge/ADRs-58-2F357F?style=flat-square"></a>
   <a href="../LICENSE"><img alt="License MIT" src="https://img.shields.io/badge/License-MIT-4A545E?style=flat-square"></a>
@@ -28,10 +28,10 @@
 
 1. **Clona il repository** dentro `<workspace>/NK_Hub`:
    ```bash
-   git clone https://github.com/erbaldo86/NK-Hub.git NK_Hub
+   git clone https://github.com/erbaldo86/NK-Core.git NK_Hub
    cd NK_Hub
    ```
-   Archivio opzionale già pronto: [GitHub Releases (latest)](https://github.com/erbaldo86/NK-Hub/releases/latest).
+   Archivio opzionale già pronto: [GitHub Releases (latest)](https://github.com/erbaldo86/NK-Core/releases/latest).
 2. **Esegui l'installer** del tuo sistema operativo:
    * **Windows (PowerShell):** `.\nk_docs_and_setup\install.ps1`
    * **Linux / macOS (Bash):** `bash ./nk_docs_and_setup/install.sh`

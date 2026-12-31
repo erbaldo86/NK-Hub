@@ -36,7 +36,7 @@ Every mutation is classified before execution or promotion:
 Please **do not** open public issues for security vulnerabilities.
 
 Report privately via **GitHub Security Advisories**:
-- [https://github.com/erbaldo86/NK-Hub/security/advisories/new](https://github.com/erbaldo86/NK-Hub/security/advisories/new)
+- [https://github.com/erbaldo86/NK-Core/security/advisories/new](https://github.com/erbaldo86/NK-Core/security/advisories/new)
 
 Include in your report:
 1. Affected component, script, or lock boundary (e.g., `nk-gate`, `2PC`, sandbox, lock check).
